@@ -1,11 +1,13 @@
 /**
  * WIB Timezone Utilities
  * Semua logic pake WIB (Asia/Jakarta, GMT+7)
- * Business date cutoff: 00:00 WIB — 1 hari kerja = (MIDNIGHT, OPENING, MIDDLE, CLOSING).
+ * Business date cutoff: 05:00 WIB — 1 hari kerja = (OPENING, MIDDLE, CLOSING, MIDNIGHT),
+ * MIDNIGHT shift penutup hari.
  * Shift TIDAK ditebak dari jam: operator memilih shift sendiri (manual / paste format).
  */
 
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000 // +7 hours in ms
+const BUSINESS_CUTOFF_HOUR = 5 // 05:00 WIB
 
 /**
  * Mendapatkan waktu WIB saat ini sebagai Date object
@@ -17,11 +19,14 @@ export function getNowWIB(): Date {
 
 /**
  * Mendapatkan business date (YYYY-MM-DD) berdasarkan waktu WIB sekarang.
- * Pergantian hari jam 00:00 WIB: tanggal kalender WIB = business date.
- * Berlaku mulai 17 Nov 2026; data lama (cutoff 05:00) dibiarkan apa adanya.
+ * Sebelum 05:00 WIB masih hari kerja sebelumnya (MIDNIGHT penutup).
+ * Data era cutoff 00:00 (17 Nov 2026 sampai revert ini) dibiarkan apa adanya.
  */
 export function getBusinessDateWIB(date?: Date): string {
   const wib = date ? toWIB(date) : getNowWIB()
+  if (wib.getHours() < BUSINESS_CUTOFF_HOUR) {
+    wib.setDate(wib.getDate() - 1)
+  }
   return formatDateISO(wib)
 }
 
@@ -74,11 +79,11 @@ export function formatTimeWIB(date?: Date): string {
 
 /** Shift info for display — `time` = jam kerja operator (referensi saja, bukan range validasi) */
 export const SHIFT_META = {
-  MIDNIGHT: { label: 'Midnight', emoji: '\u{1F319}', time: '20:00 – 05:50' },
   OPENING: { label: 'Opening', emoji: '\u{1F305}', time: '06:00 – 11:00' },
   MIDDLE: { label: 'Middle', emoji: '\u{2600}\u{FE0F}', time: '12:00 – 23:00' },
   CLOSING: { label: 'Closing', emoji: '\u{1F306}', time: '16:00 – 01:00' },
+  MIDNIGHT: { label: 'Midnight', emoji: '\u{1F319}', time: '20:00 – 05:50' },
 } as const
 
 export type ShiftName = keyof typeof SHIFT_META
-export const SHIFTS: ShiftName[] = ['MIDNIGHT', 'OPENING', 'MIDDLE', 'CLOSING']
+export const SHIFTS: ShiftName[] = ['OPENING', 'MIDDLE', 'CLOSING', 'MIDNIGHT']

@@ -22,7 +22,7 @@ interface HistoryResponse {
   data: ShiftRecord[]
 }
 
-const SHIFT_ORDER = ['MIDNIGHT', 'OPENING', 'MIDDLE', 'CLOSING']
+const SHIFT_ORDER = ['OPENING', 'MIDDLE', 'CLOSING', 'MIDNIGHT']
 
 function shiftColor(shift: string) {
   switch (shift) {
