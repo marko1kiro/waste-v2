@@ -87,9 +87,9 @@ function item(partial: Partial<PdfItem> & Pick<PdfItem, 'station' | 'namaProduk'
     alasanPemusnahan: 'RUSAK',
     jamTanggalPemusnahan: '',
     parafQC: qcSignature,
-    parafQCName: 'PAJAR HIDAYAT',
+    parafQCName: 'SAFIRA HUMAIROH',
     parafManager: managerSignature,
-    parafManagerName: 'SUSANTI',
+    parafManagerName: 'PAK BAGUS',
     dokumentasi: [],
     ...partial,
   }
@@ -112,8 +112,8 @@ const input: DailyPdfInput = {
     MIDDLE: [],
     CLOSING: [],
     MIDNIGHT: [
-      item({ station: 'NOODLE', namaProduk: 'MIE KUNING', jumlahProduk: 250, jamTanggalPemusnahan: '01:20', dokumentasi: [docUrls[3]] }),
-      item({ station: 'NOODLE', namaProduk: 'PANGSIT', jumlahProduk: 12, unit: 'PCS', alasanPemusnahan: 'KADALUARSA' }),
+      item({ station: 'NOODLE', namaProduk: 'MIE KUNING', jumlahProduk: 250, jamTanggalPemusnahan: '01:20', dokumentasi: [docUrls[3]], parafQCName: 'PAJAR HIDAYAT', parafManagerName: 'BU NURUL' }),
+      item({ station: 'NOODLE', namaProduk: 'PANGSIT', jumlahProduk: 12, unit: 'PCS', alasanPemusnahan: 'KADALUARSA', parafQCName: 'PAJAR HIDAYAT', parafManagerName: 'BU NURUL' }),
     ],
   },
   assets,

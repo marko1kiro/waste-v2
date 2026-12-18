@@ -226,7 +226,9 @@ export async function renderDailyXlsx(input: DailyPdfInput): Promise<Uint8Array>
           cell.alignment = {
             horizontal: CENTER_COLUMNS.has(index) ? 'center' : 'left',
             vertical: index === 8 || index === 9 ? 'bottom' : 'middle',
-            wrapText: true,
+            // Nama TTD panjang menyusut mengikuti lebar sel, tidak nabrak garis.
+            wrapText: !(index === 8 || index === 9),
+            shrinkToFit: index === 8 || index === 9,
             indent: CENTER_COLUMNS.has(index) ? 0 : 1,
           }
         }
@@ -249,10 +251,13 @@ export async function renderDailyXlsx(input: DailyPdfInput): Promise<Uint8Array>
         }
       }
 
-      const signatureHeight = Math.min(38, blockHeight - 16)
-      const qcWidth = columnPx(8) - 12
+      // Lebar efektif sel di Google Sheets lebih sempit dari estimasi
+      // columnPx: gambar TTD dibatasi 62% lebar kolom dan tinggi 30px
+      // (dikurangi ruang nama) supaya tidak nabrak garis batas kanan.
+      const signatureHeight = Math.max(0, Math.min(30, blockHeight * 96 / 72 - 14))
+      const qcWidth = Math.floor(columnPx(8) * 0.62)
       addAnchoredImage(workbook, sheet, input.assets.get(first.parafQC), 8, row - 1, 6, 3, qcWidth, signatureHeight, blockHeight * 96 / 72)
-      const managerWidth = columnPx(9) - 12
+      const managerWidth = Math.floor(columnPx(9) * 0.62)
       addAnchoredImage(workbook, sheet, input.assets.get(first.parafManager), 9, row - 1, 6, 3, managerWidth, signatureHeight, blockHeight * 96 / 72)
       row += physicalRows
     }
@@ -273,7 +278,7 @@ export async function renderDailyXlsx(input: DailyPdfInput): Promise<Uint8Array>
   mergeFooterRow(row)
   sheet.getRow(row).height = 46
   const footerWidth = columnPx(8) + columnPx(9) + columnPx(10)
-  const footerImageWidth = 110
+  const footerImageWidth = Math.min(110, Math.floor(footerWidth * 0.62))
   addAnchoredImage(
     workbook,
     sheet,
@@ -299,7 +304,7 @@ export async function renderDailyXlsx(input: DailyPdfInput): Promise<Uint8Array>
   const footerName = sheet.getCell(row, 9)
   footerName.value = lastItem?.parafQCName || 'QC'
   footerName.font = { name: 'Calibri', size: 9, bold: true }
-  footerName.alignment = { horizontal: 'center' }
+  footerName.alignment = { horizontal: 'center', shrinkToFit: true }
   row += 1
 
   mergeFooterRow(row)
