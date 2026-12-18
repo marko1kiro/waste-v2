@@ -143,7 +143,7 @@ export default function PdfDownload() {
     [monthDates, archiveByDate],
   )
 
-  async function handleGeneratePDF() {
+  async function handleGeneratePDF(regenerate = false) {
     if (!currentDate || generating) return
     setGenerating(true)
     const startedAt = Date.now()
@@ -164,7 +164,7 @@ export default function PdfDownload() {
     }, 400)
 
     try {
-      const response = await fetchPdfResponse(`/api/generate-pdf?date=${currentDate}`, { Authorization: `Bearer ${apiClient.getToken() || ''}` })
+      const response = await fetchPdfResponse(`/api/generate-pdf?date=${currentDate}${regenerate ? '&regenerate=1' : ''}`, { Authorization: `Bearer ${apiClient.getToken() || ''}` })
       window.clearInterval(progressTimer)
       if (!response.ok) {
         const body = await response.json().catch(() => ({ error: `HTTP ${response.status}` }))
@@ -228,8 +228,8 @@ export default function PdfDownload() {
     }
   }
 
-  async function fetchGeneratedPdf(date: string): Promise<{ filename: string; blob: Blob }> {
-    const response = await fetchPdfResponse(`/api/generate-pdf?date=${date}`, { Authorization: `Bearer ${apiClient.getToken() || ''}` })
+  async function fetchGeneratedPdf(date: string, regenerate = false): Promise<{ filename: string; blob: Blob }> {
+    const response = await fetchPdfResponse(`/api/generate-pdf?date=${date}${regenerate ? '&regenerate=1' : ''}`, { Authorization: `Bearer ${apiClient.getToken() || ''}` })
     if (!response.ok) {
       const body = await response.json().catch(() => ({ error: `HTTP ${response.status}` }))
       throw new Error(body.error || body.message || `HTTP ${response.status}`)
@@ -256,7 +256,7 @@ export default function PdfDownload() {
     void queryClient.invalidateQueries({ queryKey: ['list-blob-pdfs', selectedMonth] })
   }
 
-  async function handleDownloadMonth() {
+  async function handleDownloadMonth(regenerate = false) {
     if (!selectedMonth || !targetDates.length || downloadingMonth) return
     setDownloadingMonth(true)
     try {
@@ -270,10 +270,11 @@ export default function PdfDownload() {
         while (next < targetDates.length) {
           const date = targetDates[next++]
           try {
-            const archive = archiveByDate.get(date)
+            // Generate ulang: abaikan arsip, semua tanggal dirender baru.
+            const archive = regenerate ? undefined : archiveByDate.get(date)
             const { filename, blob } = archive
               ? { filename: archive.filename, blob: await fetchPdfBlob(archive.url) }
-              : await fetchGeneratedPdf(date)
+              : await fetchGeneratedPdf(date, regenerate)
             files[filename.replace(/^\d+-/, '')] = new Uint8Array(await blob.arrayBuffer())
           } catch {
             failedDates.push(date)
@@ -372,13 +373,24 @@ export default function PdfDownload() {
                 ) : null}
               </div>
               <button
-                onClick={handleGeneratePDF}
+                onClick={() => void handleGeneratePDF()}
                 disabled={generating || !isDateAvailable}
                 className="neon-on-gradient flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-brand-500 to-brand-700 py-3 text-sm font-semibold text-white shadow-theme-md transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:brightness-100"
               >
                 <FileDown size={16} />
                 {generating ? 'Generating...' : 'Download PDF'}
               </button>
+              <div>
+                <button
+                  onClick={() => void handleGeneratePDF(true)}
+                  disabled={generating || !isDateAvailable}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-border bg-surface py-2.5 text-sm font-semibold text-text-primary transition hover:bg-surface-alt active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <FileDown size={16} />
+                  Generate ulang PDF
+                </button>
+                <p className="mt-1.5 text-center text-xs text-text-muted">Buat ulang dari data terbaru dan timpa arsip lama, mis. sesudah foto/TTD dilengkapi.</p>
+              </div>
             </div>
           ) : (
             <div className="space-y-4">
@@ -400,12 +412,20 @@ export default function PdfDownload() {
                 )}
               </div>
               <button
-                onClick={handleDownloadMonth}
+                onClick={() => void handleDownloadMonth()}
                 disabled={downloadingMonth || loadingMonth || targetDates.length === 0}
                 className="neon-on-gradient flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-brand-500 to-brand-700 py-3 text-sm font-semibold text-white shadow-theme-md transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:brightness-100"
               >
                 <Archive size={16} />
                 {downloadingMonth ? 'Lagi bikin ZIP...' : `Download 1 Bulan (${targetDates.length} PDF)`}
+              </button>
+              <button
+                onClick={() => void handleDownloadMonth(true)}
+                disabled={downloadingMonth || loadingMonth || targetDates.length === 0}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-border bg-surface py-2.5 text-sm font-semibold text-text-primary transition hover:bg-surface-alt active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Archive size={16} />
+                Generate ulang 1 bulan
               </button>
               {loadingMonth ? (
                 <p className="text-center text-xs text-text-muted">Memuat daftar PDF...</p>

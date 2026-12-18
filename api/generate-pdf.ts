@@ -208,8 +208,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(403).json({ error: 'Store context missing' })
   }
   if (storeId === null) return res.status(400).json({ error: 'store_id wajib untuk generate PDF' })
-  const { date } = req.query as Record<string, string | undefined>
+  const { date, regenerate: regenerateParam } = req.query as Record<string, string | undefined>
   if (!isCalendarDate(date)) return res.status(400).json({ error: 'Format date harus kalender valid YYYY-MM-DD' })
+  // Generate ulang: arsip lama bisa basi isi (mis. foto legacy baru bisa
+  // dibaca / TTD baru di-upload) walau tidak ada submit baru — paksa render
+  // baru dan timpa arsip, jangan sajikan arsip lama.
+  const regenerate = regenerateParam === '1'
 
   let driveGenerationClaimed = false
   try {
@@ -244,8 +248,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const config = (configRows[0]?.extra_config as Record<string, unknown> | undefined) || {}
     const filename = buildPdfFilename(String(config.store_code || storeCode), date)
 
-    // Check existing backup if MIDNIGHT is complete
-    if (midnightComplete) {
+    // Check existing backup if MIDNIGHT is complete. Regenerate melewati
+    // sajian arsip: neutral langsung render + upload timpa di bawah, legacy
+    // tetap claim lease supaya tidak dobel upload.
+    if (midnightComplete && !(regenerate && isNeutral)) {
       if (isNeutral) {
         // Neutral stores: check R2 backup — sajikan hanya kalau masih segar.
         // Kalau ada submit baru sesudah backup dibentuk (mis. koreksi belakangan),
@@ -264,16 +270,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           }
         }
       } else {
-        // Legacy CKRBUL: check Google Drive backup via service account
+        // Legacy CKRBUL: check Google Drive backup via service account.
+        // Regenerate tidak menyajikan arsip lama, tapi tetap claim lease.
         try {
-          const existing = await findNeutralDrivePdf(filename, legacyDriveFolderId)
-          if (existing) {
-            const drivePdf = await downloadNeutralDrivePdf(existing.id)
-            void markDriveGenerationComplete(date, storeId).catch((error) => console.error('[generate-pdf] Could not update Drive PDF status:', error))
-            return streamGoogleDrivePdf(res, filename, drivePdf)
+          if (!regenerate) {
+            const existing = await findNeutralDrivePdf(filename, legacyDriveFolderId)
+            if (existing) {
+              const drivePdf = await downloadNeutralDrivePdf(existing.id)
+              void markDriveGenerationComplete(date, storeId).catch((error) => console.error('[generate-pdf] Could not update Drive PDF status:', error))
+              return streamGoogleDrivePdf(res, filename, drivePdf)
+            }
           }
           driveGenerationClaimed = await claimDriveGeneration(date, storeId)
           if (!driveGenerationClaimed) {
+            // Regenerate jangan menunggu arsip lama dari request lain.
+            if (regenerate) {
+              return res.status(503).json({ error: 'PDF sedang dibuat ulang oleh request lain. Coba lagi dalam beberapa detik.' })
+            }
             const uploadedByAnotherRequest = await waitForDrivePdf(filename, legacyDriveFolderId)
             if (uploadedByAnotherRequest) {
               const drivePdf = await downloadNeutralDrivePdf(uploadedByAnotherRequest.id)
