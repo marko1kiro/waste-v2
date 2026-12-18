@@ -1,7 +1,8 @@
-import { lazy, Suspense, Component, type ReactNode, type ErrorInfo, useEffect } from 'react'
+import { lazy, Suspense, Component, type ReactNode, type ErrorInfo, useEffect, useState } from 'react'
 import { Route, Switch, useLocation } from 'wouter'
 import { useAuth } from './contexts/AuthContext'
 import { canManual } from './lib/store-features'
+import { MAINTENANCE_MESSAGE, MAINTENANCE_START, isMaintenanceActive } from '@shared/maintenance'
 import LoginForm from './components/ui/login-form'
 import AppLayout from './components/ui/app-layout'
 import { Toaster } from './components/ui/toaster'
@@ -89,7 +90,46 @@ function AdminRouter() {
   )
 }
 
+/**
+ * True begitu jam tutup maintenance tercapai (shared/maintenance.ts).
+ * Dicek berkala plus timeout tepat di jam tutup supaya sesi yang sudah
+ * terbuka ikut tertutup tanpa refresh manual. Sebelum jam tutup selalu
+ * false dan perilaku aplikasi tidak berubah.
+ */
+function useMaintenanceActive(): boolean {
+  const [active, setActive] = useState(() => isMaintenanceActive())
+
+  useEffect(() => {
+    const check = () => setActive(isMaintenanceActive())
+    check()
+    const interval = setInterval(check, 30_000)
+    const msUntilStart = MAINTENANCE_START - Date.now()
+    const timeout =
+      msUntilStart > 0 && msUntilStart <= 2_147_483_647
+        ? setTimeout(check, msUntilStart + 50)
+        : undefined
+    return () => {
+      clearInterval(interval)
+      if (timeout !== undefined) clearTimeout(timeout)
+    }
+  }, [])
+
+  return active
+}
+
+function MaintenancePage() {
+  return (
+    <div className="flex min-h-dvh flex-col items-center justify-center px-4">
+      <div className="w-full max-w-sm rounded-xl border border-border bg-surface p-6 text-center shadow-theme-lg">
+        <h1 className="mb-2 text-xl font-semibold">Web Waste Ditutup Sementara</h1>
+        <p className="text-sm text-text-muted">{MAINTENANCE_MESSAGE}</p>
+      </div>
+    </div>
+  )
+}
+
 export default function App() {
+  const maintenanceActive = useMaintenanceActive()
   const { isAuthenticated, user, store } = useAuth()
   const [location, navigate] = useLocation()
   const manualBlocked = !canManual(store)
@@ -100,6 +140,7 @@ export default function App() {
   // resolveStoreContext), jadi mem-bypass navigasi ini tidak memberi akses
   // data yang tidak berhak.
   useEffect(() => {
+    if (maintenanceActive) return
     if (!isAuthenticated || !user) return
 
     if (user.role === 'admin_store' && location.startsWith('/admin')) {
@@ -115,7 +156,18 @@ export default function App() {
     if (manualBlocked && (location === '/manual-waste' || location === '/auto-waste')) {
       navigate('/paste-waste')
     }
-  }, [isAuthenticated, user, location, navigate, manualBlocked])
+  }, [isAuthenticated, user, location, navigate, manualBlocked, maintenanceActive])
+
+  // Gerbang maintenance tutup total: semua route termasuk /docs dan
+  // login menampilkan halaman maintenance sesudah jam tutup.
+  if (maintenanceActive) {
+    return (
+      <AppErrorBoundary>
+        <MaintenancePage />
+        <Toaster />
+      </AppErrorBoundary>
+    )
+  }
 
   if (location === '/docs') {
     return (

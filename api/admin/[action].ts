@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { z } from 'zod'
-import { apiKeyCreateStatement, apiKeyExpireStatement, createApiKey, decryptApiKey, encryptApiKey, getSQL, authenticateRequest, hashApiKey, hashPassword, logActivity, getClientIP, verifyPassword, resolveStoreContext, getRequestedStoreId, type ResolvedStore } from '../../server/lib.js'
+import { apiKeyCreateStatement, apiKeyExpireStatement, createApiKey, decryptApiKey, encryptApiKey, getSQL, authenticateRequest, hashApiKey, hashPassword, logActivity, getClientIP, verifyPassword, resolveStoreContext, getRequestedStoreId, type ResolvedStore, maintenanceGuard } from '../../server/lib.js'
 
 // ─── Schemas ───────────────────────────────────────────
 const createPersonnelSchema = z.object({
@@ -653,6 +653,7 @@ async function handleStats(req: VercelRequest, res: VercelResponse, payload: any
 // ─── Main Route Router ─────────────────────────────────
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (maintenanceGuard(res)) return
   const payload = await authenticateRequest(req)
   if (!payload) return res.status(401).json({ error: 'Unauthorized' })
 

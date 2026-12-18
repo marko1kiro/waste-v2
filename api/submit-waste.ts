@@ -1,9 +1,10 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { authenticateRequest, getClientIP, getSQL, isAllowedUploadUrl, logActivity, resolveStoreContext, validateWasteSubmission } from '../server/lib.js'
+import { authenticateRequest, getClientIP, getSQL, isAllowedUploadUrl, logActivity, resolveStoreContext, validateWasteSubmission, maintenanceGuard } from '../server/lib.js'
 
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (maintenanceGuard(res)) return
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
   const payload = await authenticateRequest(req, true)
   if (!payload) return res.status(401).json({ error: 'Unauthorized' })

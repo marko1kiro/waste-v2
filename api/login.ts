@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { z } from 'zod'
 import { randomBytes, scryptSync } from 'crypto'
-import { getSQL, verifyPassword, createToken, logActivity, getClientIP } from '../server/lib.js'
+import { getSQL, verifyPassword, createToken, logActivity, getClientIP, maintenanceGuard } from '../server/lib.js'
 
 const loginSchema = z.object({
   username: z.string().min(1, 'Username wajib diisi'),
@@ -71,6 +71,7 @@ async function applyUserThrottle(username: string): Promise<{ blocked: boolean }
 
 // ─── Handler ───────────────────────────────────────────
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (maintenanceGuard(res)) return
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' })
   }

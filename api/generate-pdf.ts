@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { Readable } from 'stream'
-import { authenticateRequest, createBlobAccessToken, fetchDayGrouped, getSQL, resolveStoreContext, getRequestedStoreId } from '../server/lib.js'
+import { authenticateRequest, createBlobAccessToken, fetchDayGrouped, getSQL, resolveStoreContext, getRequestedStoreId, maintenanceGuard } from '../server/lib.js'
 import { downloadNeutralDrivePdf, findNeutralDrivePdf, GoogleDriveNeutralError, uploadNeutralDrivePdf } from '../server/google-drive-neutral.js'
 import { findR2Export, downloadR2Export, uploadR2Export, resolveR2Key, r2GetObject } from '../server/r2.js'
 import { isVercelBlobUrl, fetchVercelBlob } from '../server/blob-legacy.js'
@@ -200,6 +200,7 @@ function driveFailureMessage(error: unknown, format: ExportFormat): string {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (maintenanceGuard(res)) return
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
   const payload = await authenticateRequest(req, true)
   if (!payload) return res.status(401).json({ error: 'Unauthorized' })
