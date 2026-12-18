@@ -133,10 +133,12 @@ export async function r2Delete(key: string): Promise<void> {
   }
 }
 
-// ─── PDF Backup in R2 (Neutral Stores) ──────────────────
+// ─── Export Backup in R2 (Neutral Stores) ───────────────
+// Arsip per format (XLSX/PDF) tinggal di folder yang sama; ekstensi nama
+// file yang membedakan. Helper *Pdf lama dipertahankan sebagai wrapper.
 
-/** Build canonical R2 storage key for a store's PDF backup scoped by resto & month. */
-export function buildR2PdfKey(storeCode: string, filename: string, date?: string): string {
+/** Build canonical R2 storage key for a store's export backup scoped by resto & month. */
+export function buildR2ExportKey(storeCode: string, filename: string, date?: string): string {
   const safeCode = (storeCode || 'STORE').toUpperCase().replace(/[^A-Z0-9_-]/g, '')
   const yearMonth = date && /^\d{4}-\d{2}/.test(date)
     ? date.slice(0, 7)
@@ -144,10 +146,13 @@ export function buildR2PdfKey(storeCode: string, filename: string, date?: string
   return `${safeCode}/${yearMonth}/pdf-backup/${filename}`
 }
 
-/** Check if a PDF exists in R2. Returns public URL + Last-Modified if found, null otherwise. */
-export async function findR2Pdf(storeCode: string, filename: string, date?: string): Promise<{ key: string; url: string; lastModified: string | null } | null> {
+/** Build canonical R2 storage key for a store's PDF backup scoped by resto & month. */
+export const buildR2PdfKey = buildR2ExportKey
+
+/** Check if an export backup exists in R2. Returns public URL + Last-Modified if found, null otherwise. */
+export async function findR2Export(storeCode: string, filename: string, date?: string): Promise<{ key: string; url: string; lastModified: string | null } | null> {
   if (!R2_BUCKET || !R2_PUBLIC_DOMAIN) return null
-  const key = buildR2PdfKey(storeCode, filename, date)
+  const key = buildR2ExportKey(storeCode, filename, date)
   const client = getR2Client()
   const url = `${R2_ENDPOINT}/${R2_BUCKET}/${key}`
 
@@ -158,10 +163,13 @@ export async function findR2Pdf(storeCode: string, filename: string, date?: stri
   return null
 }
 
-/** Download a PDF directly from R2. */
-export async function downloadR2Pdf(storeCode: string, filename: string, date?: string): Promise<Response | null> {
+/** Check if a PDF exists in R2. Returns public URL + Last-Modified if found, null otherwise. */
+export const findR2Pdf = findR2Export
+
+/** Download an export backup directly from R2. */
+export async function downloadR2Export(storeCode: string, filename: string, date?: string): Promise<Response | null> {
   if (!R2_BUCKET) return null
-  const key = buildR2PdfKey(storeCode, filename, date)
+  const key = buildR2ExportKey(storeCode, filename, date)
   const client = getR2Client()
   const url = `${R2_ENDPOINT}/${R2_BUCKET}/${key}`
 
@@ -170,10 +178,18 @@ export async function downloadR2Pdf(storeCode: string, filename: string, date?: 
   return response
 }
 
+/** Download a PDF directly from R2. */
+export const downloadR2Pdf = downloadR2Export
+
+/** Upload an export backup to R2 scoped by resto & month. Returns the object key. */
+export async function uploadR2Export(storeCode: string, filename: string, file: Buffer, date: string | undefined, contentType: string): Promise<string> {
+  const key = buildR2ExportKey(storeCode, filename, date)
+  return r2Upload(key, file, contentType)
+}
+
 /** Upload a PDF to R2 scoped by resto & month. Returns the object key. */
 export async function uploadR2Pdf(storeCode: string, filename: string, pdf: Buffer, date?: string): Promise<string> {
-  const key = buildR2PdfKey(storeCode, filename, date)
-  return r2Upload(key, pdf, 'application/pdf')
+  return uploadR2Export(storeCode, filename, pdf, date, 'application/pdf')
 }
 
 export interface R2PdfItem {
@@ -184,8 +200,8 @@ export interface R2PdfItem {
   uploadedAt: string
 }
 
-/** List all PDF backups in R2 for a specific store and month (YYYY-MM). */
-export async function listR2Pdfs(storeCode: string, month: string): Promise<R2PdfItem[]> {
+/** List export backups in R2 for a specific store and month (YYYY-MM), filtered by file extension. */
+export async function listR2Pdfs(storeCode: string, month: string, extension = '.pdf'): Promise<R2PdfItem[]> {
   if (!R2_BUCKET || !R2_PUBLIC_DOMAIN) return []
   const safeCode = (storeCode || 'STORE').toUpperCase().replace(/[^A-Z0-9_-]/g, '')
   const client = getR2Client()
@@ -215,7 +231,7 @@ export async function listR2Pdfs(storeCode: string, month: string): Promise<R2Pd
 
       if (!keyMatch) continue
       const key = keyMatch[1]
-      if (!key.endsWith('.pdf') || seenKeys.has(key)) continue
+      if (!key.toLowerCase().endsWith(extension) || seenKeys.has(key)) continue
       seenKeys.add(key)
 
       const size = sizeMatch ? parseInt(sizeMatch[1], 10) : 0

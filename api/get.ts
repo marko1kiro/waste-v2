@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { getSQL, authenticateRequest, shiftStatusQuerySchema, resolveStoreContext, getRequestedStoreId, createBlobAccessToken } from '../server/lib.js'
 import { listR2Pdfs } from '../server/r2.js'
+import { parseExportFormat } from '../shared/export-format.js'
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'GET') {
@@ -116,10 +117,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   if (action === 'list-blob-pdfs') {
-    const { month } = req.query as Record<string, string | undefined>
+    const { month, format: formatParam } = req.query as Record<string, string | undefined>
 
     if (!month || !/^\d{4}-\d{2}$/.test(month)) {
       return res.status(400).json({ error: 'Format month harus YYYY-MM (contoh: 2026-06)' })
+    }
+    // Arsip per format: tanpa parameter XLSX (default baru).
+    const format = parseExportFormat(formatParam)
+    if (!format) {
+      return res.status(400).json({ error: 'Format export harus xlsx atau pdf' })
     }
 
     let storeCode = 'CKRBUL'
@@ -130,7 +136,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     try {
       // Fetch PDF backups from Cloudflare R2.
-      const r2Pdfs = await listR2Pdfs(storeCode, month)
+      const r2Pdfs = await listR2Pdfs(storeCode, month, `.${format}`)
       // Serve R2 PDF downloads through the authenticated /api/signatures proxy
       // with short-lived signed tokens instead of direct public R2 URLs, so the
       // bucket can be made private without breaking the archive download page.
@@ -157,12 +163,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(200).json({
         success: true,
         month,
+        format,
         count: merged.length,
         pdfs: merged,
       })
     } catch (err) {
       console.error('[list-blob-pdfs] Error:', err)
-      return res.status(500).json({ error: 'Gagal mengambil daftar PDF' })
+      return res.status(500).json({ error: 'Gagal mengambil daftar arsip export' })
     }
   }
 

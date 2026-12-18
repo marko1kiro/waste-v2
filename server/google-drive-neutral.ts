@@ -156,9 +156,9 @@ export function escapeNeutralDriveQueryLiteral(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")
 }
 
-export async function findNeutralDrivePdf(filename: string, folderId: string): Promise<GoogleDrivePdf | null> {
+export async function findNeutralDrivePdf(filename: string, folderId: string, mimeType = 'application/pdf'): Promise<GoogleDrivePdf | null> {
   const folder = resolveNeutralDriveConfig({ folderId })
-  const query = `'${folder.folderId}' in parents and name = '${escapeNeutralDriveQueryLiteral(filename)}' and mimeType = 'application/pdf' and trashed = false`
+  const query = `'${folder.folderId}' in parents and name = '${escapeNeutralDriveQueryLiteral(filename)}' and mimeType = '${escapeNeutralDriveQueryLiteral(mimeType)}' and trashed = false`
   const params = new URLSearchParams({
     q: query,
     fields: 'files(id,name,mimeType,createdTime)',
@@ -170,26 +170,30 @@ export async function findNeutralDrivePdf(filename: string, folderId: string): P
   const body = await response.json() as { files?: unknown }
   if (!Array.isArray(body.files) || body.files.length === 0) return null
   const file = body.files[0] as { id?: unknown; name?: unknown; mimeType?: unknown }
-  if (typeof file.id !== 'string' || file.name !== filename || file.mimeType !== 'application/pdf') throw upstreamError('file search')
+  if (typeof file.id !== 'string' || file.name !== filename || file.mimeType !== mimeType) throw upstreamError('file search')
   return { id: file.id, name: file.name, mimeType: file.mimeType }
 }
 
-export async function downloadNeutralDrivePdf(fileId: string): Promise<Response> {
+export async function downloadNeutralDrivePdf(fileId: string, mimeType = 'application/pdf'): Promise<Response> {
   const params = new URLSearchParams({ alt: 'media' })
   const response = await authorizedFetch(`${GOOGLE_DRIVE_API_URL}/${encodeURIComponent(fileId)}?${params.toString()}`)
   const contentType = response.headers.get('content-type')?.split(';', 1)[0].toLowerCase()
-  if (!response.ok || !response.body || contentType !== 'application/pdf') throw upstreamError('file download', response.status, await responseDetail(response))
+  if (!response.ok || !response.body || contentType !== mimeType) throw upstreamError('file download', response.status, await responseDetail(response))
   return response
 }
 
-export async function uploadNeutralDrivePdf(filename: string, pdf: Buffer, folderId: string): Promise<GoogleDrivePdf> {
+export async function uploadNeutralDrivePdf(filename: string, pdf: Buffer, folderId: string, mimeType = 'application/pdf'): Promise<GoogleDrivePdf> {
   const folder = resolveNeutralDriveConfig({ folderId })
-  if (!pdf.length || pdf.subarray(0, 5).toString() !== '%PDF-') throw new GoogleDriveNeutralError('Refusing to upload a non-PDF file', 'upstream')
+  // Magic bytes per format: PDF %PDF-, XLSX kontainer ZIP (PK\x03\x04).
+  const magicOk = mimeType === 'application/pdf'
+    ? pdf.subarray(0, 5).toString() === '%PDF-'
+    : pdf.length > 4 && pdf[0] === 0x50 && pdf[1] === 0x4b && pdf[2] === 0x03 && pdf[3] === 0x04
+  if (!pdf.length || !magicOk) throw new GoogleDriveNeutralError('Refusing to upload a file that does not match its format', 'upstream')
   const boundary = `awas-${randomUUID()}`
-  const metadata = JSON.stringify({ name: filename, parents: [folder.folderId], mimeType: 'application/pdf' })
+  const metadata = JSON.stringify({ name: filename, parents: [folder.folderId], mimeType })
   const body = Buffer.concat([
     Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n`, 'utf8'),
-    Buffer.from(`--${boundary}\r\nContent-Type: application/pdf\r\n\r\n`, 'utf8'),
+    Buffer.from(`--${boundary}\r\nContent-Type: ${mimeType}\r\n\r\n`, 'utf8'),
     pdf,
     Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8'),
   ])
@@ -200,6 +204,6 @@ export async function uploadNeutralDrivePdf(filename: string, pdf: Buffer, folde
   })
   if (!response.ok) throw upstreamError('file upload', response.status, await responseDetail(response))
   const file = await response.json() as { id?: unknown; name?: unknown; mimeType?: unknown }
-  if (typeof file.id !== 'string' || file.name !== filename || file.mimeType !== 'application/pdf') throw upstreamError('file upload')
+  if (typeof file.id !== 'string' || file.name !== filename || file.mimeType !== mimeType) throw upstreamError('file upload')
   return { id: file.id, name: file.name, mimeType: file.mimeType }
 }

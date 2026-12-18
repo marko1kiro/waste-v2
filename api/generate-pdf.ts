@@ -2,9 +2,11 @@ import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { Readable } from 'stream'
 import { authenticateRequest, createBlobAccessToken, fetchDayGrouped, getSQL, resolveStoreContext, getRequestedStoreId } from '../server/lib.js'
 import { downloadNeutralDrivePdf, findNeutralDrivePdf, GoogleDriveNeutralError, uploadNeutralDrivePdf } from '../server/google-drive-neutral.js'
-import { findR2Pdf, downloadR2Pdf, uploadR2Pdf, resolveR2Key, r2GetObject } from '../server/r2.js'
+import { findR2Export, downloadR2Export, uploadR2Export, resolveR2Key, r2GetObject } from '../server/r2.js'
 import { isVercelBlobUrl, fetchVercelBlob } from '../server/blob-legacy.js'
 import { buildPdfFilename, renderDailyPdf, type PdfItem } from '../shared/pdf-renderer.js'
+import { buildXlsxFilename, renderDailyXlsx } from '../shared/xlsx-renderer.js'
+import { EXPORT_CONTENT_TYPES, parseExportFormat, type ExportFormat } from '../shared/export-format.js'
 import { resolvePdfSignatures, type SignaturePersonnel } from '../shared/pdf-signature-resolver.js'
 
 function isCalendarDate(date: string | undefined): date is string {
@@ -104,21 +106,22 @@ async function loadAssets(urls: string[], optional = false): Promise<Map<string,
 
 type PdfResponseSource = 'google-drive' | 'r2' | 'generated-drive' | 'generated-r2' | 'generated-on-demand'
 
-function setPdfHeaders(res: VercelResponse, filename: string, contentLength: string | undefined, source: PdfResponseSource) {
-  res.setHeader('Content-Type', 'application/pdf')
+function setPdfHeaders(res: VercelResponse, filename: string, contentLength: string | undefined, source: PdfResponseSource, format: ExportFormat) {
+  res.setHeader('Content-Type', EXPORT_CONTENT_TYPES[format])
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
   res.setHeader('X-AWAS-PDF-Source', source)
+  res.setHeader('X-AWAS-Export-Format', format)
   if (contentLength) res.setHeader('Content-Length', contentLength)
   res.setHeader('Cache-Control', 'private, no-store')
 }
 
-function sendPdf(res: VercelResponse, filename: string, pdf: Buffer | Uint8Array, source: Exclude<PdfResponseSource, 'google-drive' | 'r2'>) {
-  setPdfHeaders(res, filename, String(pdf.byteLength), source)
+function sendPdf(res: VercelResponse, filename: string, pdf: Buffer | Uint8Array, source: Exclude<PdfResponseSource, 'google-drive' | 'r2'>, format: ExportFormat) {
+  setPdfHeaders(res, filename, String(pdf.byteLength), source, format)
   return res.status(200).send(Buffer.from(pdf))
 }
 
-function streamGoogleDrivePdf(res: VercelResponse, filename: string, response: Response) {
-  setPdfHeaders(res, filename, response.headers.get('content-length') || undefined, 'google-drive')
+function streamGoogleDrivePdf(res: VercelResponse, filename: string, response: Response, format: ExportFormat) {
+  setPdfHeaders(res, filename, response.headers.get('content-length') || undefined, 'google-drive', format)
   res.status(200)
   const stream = Readable.fromWeb(response.body as import('stream/web').ReadableStream)
   stream.on('error', (error) => {
@@ -130,8 +133,8 @@ function streamGoogleDrivePdf(res: VercelResponse, filename: string, response: R
   return res
 }
 
-function streamR2Pdf(res: VercelResponse, filename: string, response: Response) {
-  setPdfHeaders(res, filename, response.headers.get('content-length') || undefined, 'r2')
+function streamR2Pdf(res: VercelResponse, filename: string, response: Response, format: ExportFormat) {
+  setPdfHeaders(res, filename, response.headers.get('content-length') || undefined, 'r2', format)
   res.status(200)
   const stream = Readable.fromWeb(response.body as import('stream/web').ReadableStream)
   stream.on('error', (error) => {
@@ -175,11 +178,11 @@ async function markDriveGenerationComplete(date: string, storeId: number): Promi
   `
 }
 
-async function waitForDrivePdf(filename: string, folderId: string) {
+async function waitForDrivePdf(filename: string, folderId: string, mimeType: string) {
   const delays = [0, 500, 900, 1400, 2000, 2800]
   for (const delay of delays) {
     if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
-    const existing = await findNeutralDrivePdf(filename, folderId)
+    const existing = await findNeutralDrivePdf(filename, folderId, mimeType)
     if (existing) return existing
   }
   return null
@@ -189,11 +192,11 @@ function isDriveError(error: unknown): error is GoogleDriveNeutralError {
   return error instanceof GoogleDriveNeutralError
 }
 
-function driveFailureMessage(error: unknown): string {
+function driveFailureMessage(error: unknown, format: ExportFormat): string {
   if (isDriveError(error) && error.kind === 'configuration') {
     return 'Google Drive backup belum dikonfigurasi. Hubungi administrator untuk melengkapi kredensial Google Drive.'
   }
-  return 'Backup cloud wajib untuk PDF dengan shift MIDNIGHT selesai, tetapi storage sedang tidak tersedia. Coba lagi beberapa saat atau hubungi administrator.'
+  return `Backup cloud wajib untuk ${format.toUpperCase()} dengan shift MIDNIGHT selesai, tetapi storage sedang tidak tersedia. Coba lagi beberapa saat atau hubungi administrator.`
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -207,9 +210,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch {
     return res.status(403).json({ error: 'Store context missing' })
   }
-  if (storeId === null) return res.status(400).json({ error: 'store_id wajib untuk generate PDF' })
-  const { date, regenerate: regenerateParam } = req.query as Record<string, string | undefined>
+  if (storeId === null) return res.status(400).json({ error: 'store_id wajib untuk generate export' })
+  const { date, regenerate: regenerateParam, format: formatParam } = req.query as Record<string, string | undefined>
   if (!isCalendarDate(date)) return res.status(400).json({ error: 'Format date harus kalender valid YYYY-MM-DD' })
+  // Format export: tanpa parameter XLSX (default baru), PDF tetap bisa dipilih.
+  const format = parseExportFormat(formatParam)
+  if (!format) return res.status(400).json({ error: 'Format export harus xlsx atau pdf' })
+  const contentType = EXPORT_CONTENT_TYPES[format]
   // Generate ulang: arsip lama bisa basi isi (mis. foto legacy baru bisa
   // dibaca / TTD baru di-upload) walau tidak ada submit baru — paksa render
   // baru dan timpa arsip, jangan sajikan arsip lama.
@@ -246,7 +253,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const legacyDriveFolderId = String(store.drive_folder_id || '').trim()
     const storeCode = String(store.code || 'STORE')
     const config = (configRows[0]?.extra_config as Record<string, unknown> | undefined) || {}
-    const filename = buildPdfFilename(String(config.store_code || storeCode), date)
+    const filename = format === 'xlsx'
+      ? buildXlsxFilename(String(config.store_code || storeCode), date)
+      : buildPdfFilename(String(config.store_code || storeCode), date)
 
     // Check existing backup if MIDNIGHT is complete. Regenerate melewati
     // sajian arsip: neutral langsung render + upload timpa di bawah, legacy
@@ -256,17 +265,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         // Neutral stores: check R2 backup — sajikan hanya kalau masih segar.
         // Kalau ada submit baru sesudah backup dibentuk (mis. koreksi belakangan),
         // jatuh ke bawah: render ulang + upload timpa.
-        const existingR2 = await findR2Pdf(storeCode, filename, date)
+        const existingR2 = await findR2Export(storeCode, filename, date)
         const backupStale = !!(
           existingR2?.lastModified &&
           latestSubmittedAt &&
           latestSubmittedAt.getTime() > new Date(existingR2.lastModified).getTime()
         )
         if (existingR2 && !backupStale) {
-          const r2Response = await downloadR2Pdf(storeCode, filename, date)
+          const r2Response = await downloadR2Export(storeCode, filename, date)
           if (r2Response) {
             void markDriveGenerationComplete(date, storeId).catch((error) => console.error('[generate-pdf] Could not update R2 PDF status:', error))
-            return streamR2Pdf(res, filename, r2Response)
+            return streamR2Pdf(res, filename, r2Response, format)
           }
         }
       } else {
@@ -274,31 +283,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         // Regenerate tidak menyajikan arsip lama, tapi tetap claim lease.
         try {
           if (!regenerate) {
-            const existing = await findNeutralDrivePdf(filename, legacyDriveFolderId)
+            const existing = await findNeutralDrivePdf(filename, legacyDriveFolderId, contentType)
             if (existing) {
-              const drivePdf = await downloadNeutralDrivePdf(existing.id)
+              const drivePdf = await downloadNeutralDrivePdf(existing.id, contentType)
               void markDriveGenerationComplete(date, storeId).catch((error) => console.error('[generate-pdf] Could not update Drive PDF status:', error))
-              return streamGoogleDrivePdf(res, filename, drivePdf)
+              return streamGoogleDrivePdf(res, filename, drivePdf, format)
             }
           }
           driveGenerationClaimed = await claimDriveGeneration(date, storeId)
           if (!driveGenerationClaimed) {
             // Regenerate jangan menunggu arsip lama dari request lain.
             if (regenerate) {
-              return res.status(503).json({ error: 'PDF sedang dibuat ulang oleh request lain. Coba lagi dalam beberapa detik.' })
+              return res.status(503).json({ error: `${format.toUpperCase()} sedang dibuat ulang oleh request lain. Coba lagi dalam beberapa detik.` })
             }
-            const uploadedByAnotherRequest = await waitForDrivePdf(filename, legacyDriveFolderId)
+            const uploadedByAnotherRequest = await waitForDrivePdf(filename, legacyDriveFolderId, contentType)
             if (uploadedByAnotherRequest) {
-              const drivePdf = await downloadNeutralDrivePdf(uploadedByAnotherRequest.id)
-              return streamGoogleDrivePdf(res, filename, drivePdf)
+              const drivePdf = await downloadNeutralDrivePdf(uploadedByAnotherRequest.id, contentType)
+              return streamGoogleDrivePdf(res, filename, drivePdf, format)
             }
-            return res.status(503).json({ error: 'PDF sedang diamankan ke Google Drive oleh request lain. Coba download lagi dalam beberapa detik.' })
+            return res.status(503).json({ error: `${format.toUpperCase()} sedang diamankan ke Google Drive oleh request lain. Coba download lagi dalam beberapa detik.` })
           }
         } catch (error) {
           console.error('[generate-pdf] Google Drive lookup failed:', error)
           if (driveGenerationClaimed) await releaseDriveGenerationClaim(date, storeId).catch((releaseError) => console.error('[generate-pdf] Could not release Drive generation claim:', releaseError))
           driveGenerationClaimed = false
-          return res.status(503).json({ error: driveFailureMessage(error) })
+          return res.status(503).json({ error: driveFailureMessage(error, format) })
         }
       }
     }
@@ -314,7 +323,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const assets = new Map([...documentationAssets, ...signatureAssets])
     const assetUrls = [...new Set([...signatureUrls, ...documentationUrls])]
     const assetLinks = new Map(assetUrls.map((url) => [url, `${String(config.public_url || process.env.PUBLIC_URL || 'https://www.gacoanku.my.id').replace(/\/$/, '')}/api/signatures?blobUrl=${encodeURIComponent(blobUrl(url) || url)}&token=${encodeURIComponent(createBlobAccessToken(blobUrl(url) || url, PDF_ASSET_LINK_TTL_SECONDS))}`]))
-    const pdf = renderDailyPdf({
+    const renderInput = {
       date,
       storeName: String(configRows[0]?.store_name || storeName),
       storeCode: String(config.store_code || storeCode),
@@ -323,14 +332,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       grouped: grouped as unknown as Record<string, PdfItem[]>,
       assets,
       assetLinks,
-    })
+    }
+    const pdf = format === 'xlsx' ? await renderDailyXlsx(renderInput) : renderDailyPdf(renderInput)
     console.info('[generate-pdf] Signature resolution summary:', stats)
 
     if (midnightComplete) {
       if (isNeutral) {
         // Neutral stores: upload backup to R2
         try {
-          await uploadR2Pdf(storeCode, filename, Buffer.from(pdf), date)
+          await uploadR2Export(storeCode, filename, Buffer.from(pdf), date, contentType)
           await markDriveGenerationComplete(date, storeId).catch((error) => console.error('[generate-pdf] Could not finalize R2 PDF status:', error))
         } catch (error) {
           console.error('[generate-pdf] R2 PDF upload failed:', error)
@@ -339,19 +349,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       } else {
         // Legacy CKRBUL: upload backup to Google Drive via service account
         try {
-          await uploadNeutralDrivePdf(filename, Buffer.from(pdf), legacyDriveFolderId)
+          await uploadNeutralDrivePdf(filename, Buffer.from(pdf), legacyDriveFolderId, contentType)
           driveGenerationClaimed = false
           await markDriveGenerationComplete(date, storeId).catch((error) => console.error('[generate-pdf] Could not finalize Drive PDF status:', error))
         } catch (error) {
           console.error('[generate-pdf] Google Drive upload failed:', error)
           if (driveGenerationClaimed) await releaseDriveGenerationClaim(date, storeId).catch((releaseError) => console.error('[generate-pdf] Could not release Drive generation claim:', releaseError))
           driveGenerationClaimed = false
-          return res.status(503).json({ error: driveFailureMessage(error) })
+          return res.status(503).json({ error: driveFailureMessage(error, format) })
         }
       }
     }
 
-    return sendPdf(res, filename, pdf, midnightComplete ? (isNeutral ? 'generated-r2' : 'generated-drive') : 'generated-on-demand')
+    return sendPdf(res, filename, pdf, midnightComplete ? (isNeutral ? 'generated-r2' : 'generated-drive') : 'generated-on-demand', format)
   } catch (error) {
     if (driveGenerationClaimed) await releaseDriveGenerationClaim(date, storeId).catch((releaseError) => console.error('[generate-pdf] Could not release Drive generation claim:', releaseError))
     console.error('[generate-pdf] Error:', error)

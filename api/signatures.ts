@@ -58,7 +58,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const response = await r2GetObject(r2Key)
         if (!response) return res.status(404).json({ error: 'File not found' })
         const contentType = response.headers.get('content-type')?.split(';', 1)[0].toLowerCase() || ''
-        if (!contentType || (!contentType.startsWith('image/') && contentType !== 'application/pdf')) {
+        if (!contentType || (!contentType.startsWith('image/') && contentType !== 'application/pdf' && contentType !== 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')) {
           return res.status(415).json({ error: 'Unsupported file type' })
         }
         const arrayBuffer = await response.arrayBuffer()
@@ -75,7 +75,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const response = await fetchVercelBlob(blobUrl)
         if (!response) return res.status(404).json({ error: 'File not found' })
         const contentType = response.headers.get('content-type')?.split(';', 1)[0].toLowerCase() || ''
-        if (!contentType || (!contentType.startsWith('image/') && contentType !== 'application/pdf')) {
+        if (!contentType || (!contentType.startsWith('image/') && contentType !== 'application/pdf' && contentType !== 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')) {
           return res.status(415).json({ error: 'Unsupported file type' })
         }
         const arrayBuffer = await response.arrayBuffer()

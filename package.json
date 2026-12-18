@@ -26,7 +26,8 @@
     "check:store-context": "tsx scripts/check-store-context.ts",
     "check:neutral-drive": "tsx scripts/check-neutral-drive.ts",
     "check:delete-shift-assets": "tsx scripts/check-delete-shift-assets.ts",
-    "check:blob-legacy": "tsx scripts/check-blob-legacy.ts"
+    "check:blob-legacy": "tsx scripts/check-blob-legacy.ts",
+    "check:xlsx-renderer": "tsx scripts/check-xlsx-renderer.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",
@@ -41,6 +42,7 @@
     "aws4fetch": "^1.0.20",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "exceljs": "^4.4.0",
     "fflate": "^0.8.3",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.8",
