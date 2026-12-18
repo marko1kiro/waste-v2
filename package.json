@@ -25,7 +25,8 @@
     "check:waste-submit-progress": "tsx scripts/check-waste-submit-progress.ts",
     "check:store-context": "tsx scripts/check-store-context.ts",
     "check:neutral-drive": "tsx scripts/check-neutral-drive.ts",
-    "check:delete-shift-assets": "tsx scripts/check-delete-shift-assets.ts"
+    "check:delete-shift-assets": "tsx scripts/check-delete-shift-assets.ts",
+    "check:blob-legacy": "tsx scripts/check-blob-legacy.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",
