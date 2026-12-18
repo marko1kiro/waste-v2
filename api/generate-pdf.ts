@@ -3,6 +3,7 @@ import { Readable } from 'stream'
 import { authenticateRequest, createBlobAccessToken, fetchDayGrouped, getSQL, resolveStoreContext, getRequestedStoreId } from '../server/lib.js'
 import { downloadNeutralDrivePdf, findNeutralDrivePdf, GoogleDriveNeutralError, uploadNeutralDrivePdf } from '../server/google-drive-neutral.js'
 import { findR2Pdf, downloadR2Pdf, uploadR2Pdf, resolveR2Key, r2GetObject } from '../server/r2.js'
+import { isVercelBlobUrl, fetchVercelBlob } from '../server/blob-legacy.js'
 import { buildPdfFilename, renderDailyPdf, type PdfItem } from '../shared/pdf-renderer.js'
 import { resolvePdfSignatures, type SignaturePersonnel } from '../shared/pdf-signature-resolver.js'
 
@@ -59,8 +60,15 @@ async function loadPrivateAsset(url: string): Promise<{ asset: string; bytes: nu
     contentType = supportedImageType(response.headers.get('content-type'), privateUrl)
     if (!contentType) throw new Error('Unsupported PDF image type')
     bytes = Buffer.from(await response.arrayBuffer())
+  } else if (isVercelBlobUrl(privateUrl)) {
+    // Dokumentasi era pra-R2: baca dari Vercel Blob server-side, redirect
+    // tidak diikuti (sama seperti branch R2).
+    const response = await fetchVercelBlob(privateUrl)
+    if (!response) throw new Error('Vercel Blob asset unavailable')
+    contentType = supportedImageType(response.headers.get('content-type'), privateUrl)
+    if (!contentType) throw new Error('Unsupported PDF image type')
+    bytes = Buffer.from(await response.arrayBuffer())
   } else {
-    // Vercel Blob backend has been removed — legacy assets are unsupported.
     throw new Error('Legacy storage asset no longer supported')
   }
 
