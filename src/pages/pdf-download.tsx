@@ -5,7 +5,6 @@ import { ProgressOverlay, type ProgressState } from '@/components/ui/loading-spi
 import { formatDateDisplay, getDayNameWIB } from '@shared/timezone'
 import { FileDown, Download, Archive } from 'lucide-react'
 import { toast } from '@/hooks/use-toast'
-import type { DashboardData } from '@/lib/types'
 
 type PdfProgressPhase = {
   afterMs: number
@@ -95,8 +94,8 @@ export default function PdfDownload() {
   const [generating, setGenerating] = useState(false)
   const [downloadingMonth, setDownloadingMonth] = useState(false)
   const [progress, setProgress] = useState<ProgressState | null>(null)
-  const { data: dash } = useQuery<DashboardData>({ queryKey: ['dashboard-data'], queryFn: () => apiClient.fetch('/api/dashboard-data') })
-  const availableDates = dash?.availableDates || []
+  const { data: availableDatesData } = useQuery<{ dates: string[] }>({ queryKey: ['available-dates'], queryFn: () => apiClient.fetch('/api/get?action=available-dates') })
+  const availableDates = availableDatesData?.dates || []
 
   const sortedDates = useMemo(() => [...availableDates].sort(), [availableDates])
   const minDate = sortedDates[0] || ''

@@ -166,5 +166,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
 
+  if (action === 'available-dates') {
+    // Halaman PDF butuh tanggal seluruh waktu supaya bulan lama bisa dipilih;
+    // dashboard-data jendelanya cuma 30 hari terakhir.
+    try {
+      const rows = storeId === null
+        ? await sql`
+            SELECT DISTINCT business_date::text AS date
+            FROM product_destructions
+            ORDER BY date DESC
+          `
+        : await sql`
+            SELECT DISTINCT business_date::text AS date
+            FROM product_destructions
+            WHERE store_id = ${storeId}
+            ORDER BY date DESC
+          `
+      return res.status(200).json({
+        success: true,
+        dates: rows.map((row) => String(row.date)),
+      })
+    } catch (err) {
+      console.error('[available-dates] Error:', err)
+      return res.status(500).json({ error: 'Gagal mengambil daftar tanggal' })
+    }
+  }
+
   return res.status(400).json({ error: `Unknown action: ${action}` })
 }
