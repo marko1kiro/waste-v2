@@ -45,5 +45,6 @@ assert.ok(generatePdfSource.includes('midnightComplete'))
 assert.ok(generatePdfSource.includes('findNeutralDrivePdf(filename'))
 assert.ok(generatePdfSource.includes('uploadNeutralDrivePdf(filename'))
 assert.ok(generatePdfSource.includes('loadAssets(documentationUrls, true)'))
+assert.ok(generatePdfSource.includes('regenerate'))
 
 console.log('generate-pdf checks passed')
