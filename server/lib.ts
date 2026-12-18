@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { neon } from '@neondatabase/serverless'
 import { r2Upload, r2Delete, isR2Url, getR2KeyFromUrl, getR2ProxyRef, resolveR2Key, isR2KeyRef } from './r2.js'
+import { assertNotMaintenance, isMaintenanceActive, MAINTENANCE_MESSAGE } from '../shared/maintenance.js'
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'crypto'
 
 // ─── DB ────────────────────────────────────────────────
@@ -230,6 +231,9 @@ export const apiKeyExpireStatement = `WITH guard AS (SELECT pg_advisory_xact_loc
 export const apiKeyCreateStatement = `INSERT INTO api_keys (user_id, name, key_prefix, key_hash, key_ciphertext, key_iv, key_tag, expires_at) SELECT $1, $2, $3, $4, $5, $6, $7, $8 WHERE (SELECT COUNT(*) FROM api_keys WHERE user_id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > NOW())) < 5 AND NOT EXISTS (SELECT 1 FROM api_keys WHERE user_id = $1 AND name = $2 AND revoked_at IS NULL) RETURNING id, name, key_prefix, expires_at, revoked_at, last_used_at, created_at`
 
 export async function authenticateRequest(req: any, allowApiKey = false): Promise<AuthPayload | null> {
+  // Gerbang maintenance tutup total (shared/maintenance.ts): sesudah jam
+  // tutup semua request terauth ditolak 503, sebelum jam tutup no-op.
+  assertNotMaintenance()
   const authHeader = req.headers['authorization']
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null
   const token = authHeader.slice(7)
@@ -263,6 +267,18 @@ export async function authenticateRequest(req: any, allowApiKey = false): Promis
   const row = rows[0]
   void sql`UPDATE api_keys SET last_used_at = NOW() WHERE id = ${row.api_key_id}`.catch(() => undefined)
   return { sub: String(row.username), role: String(row.role), name: String(row.display_name), store_id: row.store_id === null ? null : Number(row.store_id), iat: 0, exp: Number.MAX_SAFE_INTEGER, userId: Number(row.user_id), apiKeyId: Number(row.api_key_id), storeId: row.store_id === null ? null : Number(row.store_id) }
+}
+
+/**
+ * Guard maintenance untuk handler API: kirim 503 dan return true bila
+ * gerbang aktif, return false (tanpa menyentuh res) bila belum jam tutup.
+ * Dipasang di awal setiap handler, termasuk endpoint publik seperti login
+ * dan jalur signed-token signatures yang tidak lewat authenticateRequest.
+ */
+export function maintenanceGuard(res: any): boolean {
+  if (!isMaintenanceActive()) return false
+  res.status(503).json({ error: MAINTENANCE_MESSAGE })
+  return true
 }
 
 // ─── Activity Logger ───────────────────────────────────

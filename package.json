@@ -27,7 +27,8 @@
     "check:neutral-drive": "tsx scripts/check-neutral-drive.ts",
     "check:delete-shift-assets": "tsx scripts/check-delete-shift-assets.ts",
     "check:blob-legacy": "tsx scripts/check-blob-legacy.ts",
-    "check:xlsx-renderer": "tsx scripts/check-xlsx-renderer.ts"
+    "check:xlsx-renderer": "tsx scripts/check-xlsx-renderer.ts",
+    "check:maintenance": "tsx scripts/check-maintenance.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",

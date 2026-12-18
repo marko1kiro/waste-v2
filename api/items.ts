@@ -1,11 +1,12 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { authenticateRequest, getSQL, isAllowedUploadUrl, validateItemPayload, resolveStoreContext, getRequestedStoreId } from '../server/lib.js'
+import { authenticateRequest, getSQL, isAllowedUploadUrl, validateItemPayload, resolveStoreContext, getRequestedStoreId, maintenanceGuard } from '../server/lib.js'
 
 function isUniqueViolation(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && (error as { code?: string }).code === '23505'
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (maintenanceGuard(res)) return
   const payload = await authenticateRequest(req, true)
   if (!payload) return res.status(401).json({ error: 'Unauthorized' })
   let storeId: number | null
