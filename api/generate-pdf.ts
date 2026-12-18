@@ -70,12 +70,15 @@ async function loadPrivateAsset(url: string): Promise<{ asset: string; bytes: nu
 
 async function loadAssets(urls: string[], optional = false): Promise<Map<string, string>> {
   if (urls.length > MAX_ASSET_COUNT && !optional) throw new Error('PDF asset count limit exceeded')
+  // Optional assets are capped to the first MAX_ASSET_COUNT entries instead of
+  // failing the whole PDF when a day has more photos than the limit.
+  const queue = optional ? urls.slice(0, MAX_ASSET_COUNT) : urls
   const assets = new Map<string, string>()
   let next = 0
   let totalBytes = 0
   async function worker() {
-    while (next < urls.length) {
-      const url = urls[next++]
+    while (next < queue.length) {
+      const url = queue[next++]
       try {
         const loaded = await loadPrivateAsset(url)
         if (totalBytes + loaded.bytes > MAX_ASSET_BYTES) throw new Error('PDF asset byte limit exceeded')
@@ -83,11 +86,11 @@ async function loadAssets(urls: string[], optional = false): Promise<Map<string,
         assets.set(url, loaded.asset)
       } catch (error) {
         if (!optional) throw error
-        console.warn('[generate-pdf] Optional signature asset unavailable:', url)
+        console.warn('[generate-pdf] Optional asset unavailable:', url)
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(ASSET_CONCURRENCY, urls.length) }, worker))
+  await Promise.all(Array.from({ length: Math.min(ASSET_CONCURRENCY, queue.length) }, worker))
   return assets
 }
 
@@ -282,14 +285,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const stats = resolvePdfSignatures(grouped as unknown as Record<string, PdfItem[]>, personnelRows as SignaturePersonnel[])
     const signatureUrls = [...new Set(Object.values(grouped).flatMap((items) => items.flatMap((item) => [String(item.parafQC || ''), String(item.parafManager || '')])).filter(Boolean))]
     const documentationUrls = [...new Set(Object.values(grouped).flatMap((items) => items.flatMap((item) => (item.dokumentasi as string[] | undefined) || [])).filter(Boolean))]
-    let documentationAssets: Map<string, string>
-    try {
-      documentationAssets = await loadAssets(documentationUrls)
-    } catch (error) {
-      console.error('[generate-pdf] Required referenced image unavailable:', error)
-      if (driveGenerationClaimed) await releaseDriveGenerationClaim(date, storeId).catch((releaseError) => console.error('[generate-pdf] Could not release Drive generation claim:', releaseError))
-      return res.status(502).json({ error: 'Required PDF image asset unavailable' })
-    }
+    // Foto dokumentasi era storage lama / file yang sudah hilang tidak boleh
+    // menggagalkan seluruh PDF — renderer skip foto yang tidak tersedia,
+    // sama seperti tanda tangan.
+    const documentationAssets = await loadAssets(documentationUrls, true)
     const signatureAssets = await loadAssets(signatureUrls, true)
     const assets = new Map([...documentationAssets, ...signatureAssets])
     const assetUrls = [...new Set([...signatureUrls, ...documentationUrls])]

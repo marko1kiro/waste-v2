@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '@/lib/api-client'
 import { ProgressOverlay, type ProgressState } from '@/components/ui/loading-spinner'
 import { formatDateDisplay, getDayNameWIB } from '@shared/timezone'
@@ -116,7 +116,33 @@ export default function PdfDownload() {
     }
   }, [monthList, selectedMonth])
 
+  const queryClient = useQueryClient()
   const { data: monthPdfs, isLoading: loadingMonth } = useQuery<{ count: number; pdfs: Array<{ filename: string; url: string; uploadedAt: string; size: number }> }>({ queryKey: ['list-blob-pdfs', selectedMonth], queryFn: () => apiClient.fetch(`/api/get?action=list-blob-pdfs&month=${selectedMonth}`), enabled: Boolean(selectedMonth) })
+
+  // Bulan lama (mis. September 2026) arsip R2-nya bisa kosong karena era
+  // backup-nya beda, padahal data waste-nya ada di web. Jadi target download
+  // bulanan = gabungan tanggal berdata + tanggal arsip bulan itu; yang tidak
+  // ada arsipnya di-generate on-demand.
+  const monthDates = useMemo(
+    () => (selectedMonth ? availableDates.filter((date) => date.startsWith(selectedMonth)).sort() : []),
+    [availableDates, selectedMonth],
+  )
+  const archiveByDate = useMemo(() => {
+    const map = new Map<string, { filename: string; url: string }>()
+    for (const pdf of monthPdfs?.pdfs || []) {
+      const match = pdf.filename.match(/(\d{2})(\d{2})(\d{4})\.pdf$/i)
+      if (!match) continue
+      const date = `${match[3]}-${match[2]}-${match[1]}`
+      // Prefix arsip transisi bisa mengembalikan bulan lain — saring keluar.
+      if (!date.startsWith(selectedMonth)) continue
+      if (!map.has(date)) map.set(date, pdf)
+    }
+    return map
+  }, [monthPdfs, selectedMonth])
+  const targetDates = useMemo(
+    () => Array.from(new Set([...monthDates, ...archiveByDate.keys()])).sort(),
+    [monthDates, archiveByDate],
+  )
 
   async function handleGeneratePDF() {
     if (!currentDate || generating) return
@@ -203,17 +229,64 @@ export default function PdfDownload() {
     }
   }
 
+  async function fetchGeneratedPdf(date: string): Promise<{ filename: string; blob: Blob }> {
+    const response = await fetchPdfResponse(`/api/generate-pdf?date=${date}`, { Authorization: `Bearer ${apiClient.getToken() || ''}` })
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({ error: `HTTP ${response.status}` }))
+      throw new Error(body.error || body.message || `HTTP ${response.status}`)
+    }
+    const [year, month, day] = date.split('-')
+    const filename = response.headers.get('content-disposition')?.match(/filename="?([^";]+)"?/)?.[1] || `BA Waste - ${day}${month}${year}.pdf`
+    return { filename, blob: await response.blob() }
+  }
+
+  async function downloadSingleDate(date: string) {
+    const archive = archiveByDate.get(date)
+    if (archive) {
+      await downloadBlobPdf(archive)
+      return
+    }
+    const { filename, blob } = await fetchGeneratedPdf(date)
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    link.click()
+    URL.revokeObjectURL(url)
+    // PDF hasil generate ter-backup ke R2 bila MIDNIGHT done — refresh daftar arsip.
+    void queryClient.invalidateQueries({ queryKey: ['list-blob-pdfs', selectedMonth] })
+  }
+
   async function handleDownloadMonth() {
-    const pdfs = monthPdfs?.pdfs || []
-    if (!selectedMonth || !pdfs.length || downloadingMonth) return
+    if (!selectedMonth || !targetDates.length || downloadingMonth) return
     setDownloadingMonth(true)
     try {
       const { zipSync } = await import('fflate')
       const files: Record<string, Uint8Array> = {}
-      for (const [index, pdf] of pdfs.entries()) {
-        setProgress({ current: index + 1, total: pdfs.length + 1, label: `Ambil PDF ${index + 1}/${pdfs.length}...` })
-        const blob = await fetchPdfBlob(pdf.url)
-        files[pdf.filename.replace(/^\d+-/, '')] = new Uint8Array(await blob.arrayBuffer())
+      const failedDates: string[] = []
+      let completed = 0
+      setProgress({ current: 0, total: targetDates.length, label: `Ambil PDF 0/${targetDates.length}...` })
+      let next = 0
+      async function worker() {
+        while (next < targetDates.length) {
+          const date = targetDates[next++]
+          try {
+            const archive = archiveByDate.get(date)
+            const { filename, blob } = archive
+              ? { filename: archive.filename, blob: await fetchPdfBlob(archive.url) }
+              : await fetchGeneratedPdf(date)
+            files[filename.replace(/^\d+-/, '')] = new Uint8Array(await blob.arrayBuffer())
+          } catch {
+            failedDates.push(date)
+          }
+          completed += 1
+          setProgress({ current: completed, total: targetDates.length, label: `Ambil PDF ${completed}/${targetDates.length}...` })
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(3, targetDates.length) }, worker))
+      if (Object.keys(files).length === 0) {
+        toast.error('Gagal download bulanan', `Semua ${targetDates.length} PDF gagal diambil. Coba lagi ya.`)
+        return
       }
       const url = URL.createObjectURL(new Blob([zipSync(files)], { type: 'application/zip' }))
       const link = document.createElement('a')
@@ -221,6 +294,14 @@ export default function PdfDownload() {
       link.download = `BA Waste ${selectedMonth}.zip`
       link.click()
       URL.revokeObjectURL(url)
+      if (failedDates.length > 0) {
+        toast.warning(
+          'ZIP dibuat, tapi ada yang gagal',
+          `${failedDates.length} tanggal gagal: ${failedDates.sort().map((date) => formatDateDisplay(date)).join(', ')}`,
+        )
+      }
+      // PDF hasil generate ter-backup ke R2 bila MIDNIGHT done — refresh daftar arsip.
+      void queryClient.invalidateQueries({ queryKey: ['list-blob-pdfs', selectedMonth] })
     } catch (error) {
       toast.error('Gagal download bulanan', error instanceof Error ? error.message : 'Unknown error')
     } finally {
@@ -228,8 +309,6 @@ export default function PdfDownload() {
       setProgress(null)
     }
   }
-
-  const monthlyPdfs = monthPdfs?.pdfs || []
 
   return (
     <div className="mx-auto w-full max-w-5xl py-2">
@@ -323,33 +402,36 @@ export default function PdfDownload() {
               </div>
               <button
                 onClick={handleDownloadMonth}
-                disabled={downloadingMonth || loadingMonth || !monthlyPdfs.length}
+                disabled={downloadingMonth || loadingMonth || targetDates.length === 0}
                 className="neon-on-gradient flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-brand-500 to-brand-700 py-3 text-sm font-semibold text-white shadow-theme-md transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:brightness-100"
               >
                 <Archive size={16} />
-                {downloadingMonth ? 'Lagi bikin ZIP...' : `Download 1 Bulan (${monthPdfs?.count || 0} PDF)`}
+                {downloadingMonth ? 'Lagi bikin ZIP...' : `Download 1 Bulan (${targetDates.length} PDF)`}
               </button>
               {loadingMonth ? (
                 <p className="text-center text-xs text-text-muted">Memuat daftar PDF...</p>
-              ) : monthlyPdfs.length > 0 ? (
+              ) : targetDates.length > 0 ? (
                 <div>
-                  <p className="mb-2 text-xs font-medium text-text-muted">File satuan ({monthlyPdfs.length})</p>
+                  <p className="mb-2 text-xs font-medium text-text-muted">File satuan ({targetDates.length})</p>
                   <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
-                    {monthlyPdfs.map((pdf) => (
+                    {targetDates.map((date) => (
                       <button
-                        key={pdf.url}
+                        key={date}
                         type="button"
-                        onClick={() => void downloadBlobPdf(pdf).catch((error) => toast.error('Gagal download PDF', error instanceof Error ? error.message : 'Unknown error'))}
+                        onClick={() => void downloadSingleDate(date).catch((error) => toast.error('Gagal download PDF', error instanceof Error ? error.message : 'Unknown error'))}
                         className="flex w-full items-center gap-2.5 rounded-lg border border-border px-3 py-2 text-left text-xs text-text-primary transition hover:bg-surface-alt"
                       >
                         <Download size={14} className="shrink-0 text-text-muted" />
-                        <span className="truncate">{pdf.filename}</span>
+                        <span className="truncate">{formatDateDisplay(date)}</span>
+                        <span className="ml-auto shrink-0 rounded-full bg-surface-alt px-2 py-0.5 text-[10px] font-medium text-text-muted">
+                          {archiveByDate.has(date) ? 'Arsip' : 'Generate'}
+                        </span>
                       </button>
                     ))}
                   </div>
                 </div>
               ) : selectedMonth ? (
-                <p className="text-center text-xs text-text-muted">Belum ada PDF arsip bulan ini.</p>
+                <p className="text-center text-xs text-text-muted">Bulan ini belum ada datanya.</p>
               ) : null}
             </div>
           )}
