@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { authenticateRequest, uploadToBlob, getProxyUrl, getSQL, resolveStoreContext, getRequestedStoreId, maintenanceGuard } from '../server/lib.js'
+import { authenticateRequest, uploadToBlob, getProxyUrl, getSQL, resolveStoreContext, getRequestedStoreId } from '../server/lib.js'
 
 // H1: strict upload validation — allowlisted image types, 10 MB cap, magic bytes.
 const ALLOWED_UPLOAD_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp'])
@@ -20,7 +20,6 @@ function claimedKind(contentType: string): 'jpeg' | 'png' | 'webp' | null {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  if (maintenanceGuard(res)) return
   const payload = await authenticateRequest(req, true)
   if (!payload) return res.status(401).json({ error: 'Unauthorized' })
 

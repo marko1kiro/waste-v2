@@ -1,9 +1,8 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { getSQL, authenticateRequest, verifyBlobAccessToken, resolveStoreContext, getRequestedStoreId, resolveR2Key, r2GetObject, type AuthPayload, maintenanceGuard } from '../server/lib.js'
+import { getSQL, authenticateRequest, verifyBlobAccessToken, resolveStoreContext, getRequestedStoreId, resolveR2Key, r2GetObject, type AuthPayload } from '../server/lib.js'
 import { isVercelBlobUrl, fetchVercelBlob } from '../server/blob-legacy.js'
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  if (maintenanceGuard(res)) return
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' })
   }
