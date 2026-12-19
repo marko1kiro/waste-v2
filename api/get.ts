@@ -1,10 +1,9 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { getSQL, authenticateRequest, shiftStatusQuerySchema, resolveStoreContext, getRequestedStoreId, createBlobAccessToken, maintenanceGuard } from '../server/lib.js'
+import { getSQL, authenticateRequest, shiftStatusQuerySchema, resolveStoreContext, getRequestedStoreId, createBlobAccessToken } from '../server/lib.js'
 import { listR2Pdfs } from '../server/r2.js'
 import { parseExportFormat } from '../shared/export-format.js'
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  if (maintenanceGuard(res)) return
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' })
   }
